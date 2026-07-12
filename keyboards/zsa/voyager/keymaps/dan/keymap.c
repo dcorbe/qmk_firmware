@@ -121,7 +121,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         _______,        _______,        _______,        _______,        KC_PSCR,        KC_SCRL,                                        _______,        KC_LBRC,        KC_RBRC,        KC_LCBR,        KC_RCBR,        KC_F12,
         _______,        _______,        _______,        _______,        _______,        _______,                                        KC_LEFT,        KC_DOWN,        KC_UP,          KC_RIGHT,       _______,        _______,
         _______,        _______,        _______,        _______,        _______,        _______,                                        KC_HOME,        KC_PGDN,        KC_PGUP,        KC_END,         KC_APP,         AM_LOCK,
-                                                        KC_DEL,         KC_TAB,                                                         _______,        KC_INS
+                                                        KC_DEL,         KC_TAB,                                                         KC_TAB,         KC_INS
     ),
 
     // Navigator automouse layer — activates automatically when trackball moves
