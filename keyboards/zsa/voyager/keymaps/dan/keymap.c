@@ -151,29 +151,19 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 // ---------------------------------------------------------------------------
 //
 // Trackball motion moves a virtual stick. Axis 0 is roll and axis 1 is pitch.
-// Rolling the ball toward you pulls the stick back. When the ball stops, the
-// stick waits FLY_CENTER_DELAY_MS and then returns to center at a fixed rate.
-// The mouse report is zeroed so the cursor stays put and auto-mouse stays off.
+// Rolling the ball toward you pulls the stick back. The stick holds its
+// position while flying, so a climb keeps its back pressure. Leaving flight
+// mode returns the stick to center over FLY_CENTER_MS. The mouse report is
+// zeroed while flying so the cursor stays put and auto-mouse stays off.
 
 _Static_assert(JOYSTICK_AXIS_COUNT == 2, "flight mode drives exactly roll and pitch");
 
-static bool    fly_on = false;
-static int32_t fly_axes[JOYSTICK_AXIS_COUNT];
-static uint16_t fly_last_motion;
+static bool     fly_on = false;
+static int32_t  fly_axes[JOYSTICK_AXIS_COUNT];
 static uint16_t fly_last_tick;
-
-static void fly_center(void) {
-    for (uint8_t i = 0; i < JOYSTICK_AXIS_COUNT; i++) {
-        fly_axes[i] = 0;
-        joystick_set_axis(i, 0);
-    }
-}
 
 static void fly_toggle(void) {
     fly_on = !fly_on;
-    fly_center();
-    fly_last_tick   = timer_read();
-    fly_last_motion = fly_last_tick;
     if (fly_on) {
         layer_off(_UTIL);
     }
@@ -193,24 +183,21 @@ static int32_t fly_toward_center(int32_t v, int32_t step) {
 }
 
 report_mouse_t pointing_device_task_user(report_mouse_t mouse_report) {
-    if (!fly_on) return mouse_report;
-
     uint16_t elapsed = timer_elapsed(fly_last_tick);
     fly_last_tick    = timer_read();
 
-    int16_t deltas[JOYSTICK_AXIS_COUNT] = {mouse_report.x, mouse_report.y};
-    if (mouse_report.x || mouse_report.y) {
-        fly_last_motion = fly_last_tick;
-    }
-    bool centering = timer_elapsed(fly_last_motion) > FLY_CENTER_DELAY_MS;
-    int32_t step   = (int32_t)elapsed * JOYSTICK_MAX_VALUE / FLY_CENTER_MS;
-
-    for (uint8_t i = 0; i < JOYSTICK_AXIS_COUNT; i++) {
-        int32_t v = fly_axes[i] + (int32_t)deltas[i] * JOYSTICK_MAX_VALUE / FLY_FULL_COUNTS;
-        if (centering) {
-            v = fly_toward_center(v, step);
+    if (!fly_on) {
+        int32_t step = (int32_t)elapsed * JOYSTICK_MAX_VALUE / FLY_CENTER_MS;
+        for (uint8_t i = 0; i < JOYSTICK_AXIS_COUNT; i++) {
+            fly_axes[i] = fly_toward_center(fly_axes[i], step);
+            joystick_set_axis(i, fly_axes[i]);
         }
-        fly_axes[i] = fly_clamp(v);
+        return mouse_report;
+    }
+
+    int16_t deltas[JOYSTICK_AXIS_COUNT] = {mouse_report.x, mouse_report.y};
+    for (uint8_t i = 0; i < JOYSTICK_AXIS_COUNT; i++) {
+        fly_axes[i] = fly_clamp(fly_axes[i] + (int32_t)deltas[i] * JOYSTICK_MAX_VALUE / FLY_FULL_COUNTS);
         joystick_set_axis(i, fly_axes[i]);
     }
 
