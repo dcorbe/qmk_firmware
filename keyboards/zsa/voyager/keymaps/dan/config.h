@@ -38,3 +38,11 @@
 #define AUTO_MOUSE_THRESHOLD 10
 #define NAVIGATOR_SCROLL_DIVIDER 50
 #define NAVIGATOR_SCROLL_INVERT_Y
+
+// Flight mode: trackball as joystick pitch and roll
+#define JOYSTICK_AXIS_COUNT 2
+#define JOYSTICK_BUTTON_COUNT 0
+#define JOYSTICK_AXIS_RESOLUTION 16
+#define FLY_FULL_COUNTS 300      // trackball counts from center to full deflection
+#define FLY_CENTER_DELAY_MS 150  // idle time before the stick starts returning
+#define FLY_CENTER_MS 400        // time to return from full deflection to center

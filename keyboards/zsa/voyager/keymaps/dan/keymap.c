@@ -22,6 +22,7 @@ enum custom_keycodes {
     WS_UP,
     WS_RIGHT,
     AM_LOCK,  // toggle auto-mouse lockout (prevents trackball bumps from activating the mouse layer)
+    FLY,      // toggle flight mode: trackball drives joystick pitch and roll
 };
 
 enum td_keycodes {
@@ -119,7 +120,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
     [_NAV] = LAYOUT(
         KC_GRV,         KC_F1,          KC_F2,          KC_F3,          KC_F4,          KC_F5,                                          KC_F6,          KC_F7,          KC_F8,          KC_F9,          KC_F10,         KC_F11,
         _______,        _______,        _______,        _______,        KC_PSCR,        KC_SCRL,                                        _______,        KC_LBRC,        KC_RBRC,        KC_LCBR,        KC_RCBR,        KC_F12,
-        _______,        _______,        _______,        _______,        _______,        _______,                                        KC_LEFT,        KC_DOWN,        KC_UP,          KC_RIGHT,       _______,        _______,
+        _______,        _______,        _______,        _______,        FLY,            _______,                                        KC_LEFT,        KC_DOWN,        KC_UP,          KC_RIGHT,       _______,        _______,
         _______,        _______,        _______,        _______,        _______,        _______,                                        KC_HOME,        KC_PGDN,        KC_PGUP,        KC_END,         KC_APP,         AM_LOCK,
                                                         KC_DEL,         KC_TAB,                                                         KC_TAB,         KC_INS
     ),
@@ -144,6 +145,79 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
                                                         _______,        _______,                                                        _______,        _______
     ),
 };
+
+// ---------------------------------------------------------------------------
+// Flight mode — trackball as a joystick
+// ---------------------------------------------------------------------------
+//
+// Trackball motion moves a virtual stick. Axis 0 is roll and axis 1 is pitch.
+// Rolling the ball toward you pulls the stick back. When the ball stops, the
+// stick waits FLY_CENTER_DELAY_MS and then returns to center at a fixed rate.
+// The mouse report is zeroed so the cursor stays put and auto-mouse stays off.
+
+_Static_assert(JOYSTICK_AXIS_COUNT == 2, "flight mode drives exactly roll and pitch");
+
+static bool    fly_on = false;
+static int32_t fly_axes[JOYSTICK_AXIS_COUNT];
+static uint16_t fly_last_motion;
+static uint16_t fly_last_tick;
+
+static void fly_center(void) {
+    for (uint8_t i = 0; i < JOYSTICK_AXIS_COUNT; i++) {
+        fly_axes[i] = 0;
+        joystick_set_axis(i, 0);
+    }
+}
+
+static void fly_toggle(void) {
+    fly_on = !fly_on;
+    fly_center();
+    fly_last_tick   = timer_read();
+    fly_last_motion = fly_last_tick;
+    if (fly_on) {
+        layer_off(_UTIL);
+    }
+}
+
+static int32_t fly_clamp(int32_t v) {
+    if (v > JOYSTICK_MAX_VALUE) return JOYSTICK_MAX_VALUE;
+    if (v < -JOYSTICK_MAX_VALUE) return -JOYSTICK_MAX_VALUE;
+    return v;
+}
+
+// Move v toward zero by step without crossing it.
+static int32_t fly_toward_center(int32_t v, int32_t step) {
+    if (v > step) return v - step;
+    if (v < -step) return v + step;
+    return 0;
+}
+
+report_mouse_t pointing_device_task_user(report_mouse_t mouse_report) {
+    if (!fly_on) return mouse_report;
+
+    uint16_t elapsed = timer_elapsed(fly_last_tick);
+    fly_last_tick    = timer_read();
+
+    int16_t deltas[JOYSTICK_AXIS_COUNT] = {mouse_report.x, mouse_report.y};
+    if (mouse_report.x || mouse_report.y) {
+        fly_last_motion = fly_last_tick;
+    }
+    bool centering = timer_elapsed(fly_last_motion) > FLY_CENTER_DELAY_MS;
+    int32_t step   = (int32_t)elapsed * JOYSTICK_MAX_VALUE / FLY_CENTER_MS;
+
+    for (uint8_t i = 0; i < JOYSTICK_AXIS_COUNT; i++) {
+        int32_t v = fly_axes[i] + (int32_t)deltas[i] * JOYSTICK_MAX_VALUE / FLY_FULL_COUNTS;
+        if (centering) {
+            v = fly_toward_center(v, step);
+        }
+        fly_axes[i] = fly_clamp(v);
+        joystick_set_axis(i, fly_axes[i]);
+    }
+
+    mouse_report.x = 0;
+    mouse_report.y = 0;
+    return mouse_report;
+}
 
 bool process_record_user(uint16_t keycode, keyrecord_t *record) {
     switch (keycode) {
@@ -172,6 +246,12 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
             if (!enabled) {
                 layer_off(_UTIL);
             }
+        }
+        return false;
+
+    case FLY:
+        if (record->event.pressed) {
+            fly_toggle();
         }
         return false;
 
@@ -326,6 +406,8 @@ bool rgb_matrix_indicators_advanced_user(uint8_t led_min, uint8_t led_max) {
         // Auto-mouse lockout toggle (bottom-right, 49) — green when unlocked
         // (the global override below paints it red when locked)
         set_led(49, led_min, led_max, CLR_GREEN);
+        // Flight mode toggle at the F position (16) — blue
+        set_led(16, led_min, led_max, CLR_BLUE);
         break;
 
     case _EVE:
@@ -394,6 +476,11 @@ bool rgb_matrix_indicators_advanced_user(uint8_t led_min, uint8_t led_max) {
     // while the trackball is locked out, so the state is visible mid-game.
     if (!get_auto_mouse_enable()) {
         set_led(49, led_min, led_max, CLR_RED);
+    }
+
+    // Flight mode indicator: F key (16) green on every layer while flying.
+    if (fly_on) {
+        set_led(16, led_min, led_max, CLR_GREEN);
     }
 
     // Reactive flash: white flash on recently pressed keys, fading out
