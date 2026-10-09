@@ -44,4 +44,4 @@
 #define JOYSTICK_BUTTON_COUNT 0
 #define JOYSTICK_AXIS_RESOLUTION 16
 #define FLY_FULL_COUNTS 300      // trackball counts from center to full deflection
-#define FLY_CENTER_MS 600        // after leaving flight mode, time from full deflection to center
+#define FLY_CENTER_MS 1500       // after leaving flight mode, time from full deflection to center
