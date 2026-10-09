@@ -22,7 +22,11 @@ enum custom_keycodes {
     WS_UP,
     WS_RIGHT,
     AM_LOCK,  // toggle auto-mouse lockout (prevents trackball bumps from activating the mouse layer)
-    FLY,      // toggle flight mode: trackball drives joystick pitch and roll
+    // Flight modes: each picks what the trackball drives. Keep these consecutive
+    // and in the same order as fly_mode_t.
+    FLY_STK,  // stick: roll and pitch
+    FLY_THR,  // throttle
+    FLY_TIL,  // nose wheel tiller
 };
 
 enum td_keycodes {
@@ -120,8 +124,8 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
     [_NAV] = LAYOUT(
         KC_GRV,         KC_F1,          KC_F2,          KC_F3,          KC_F4,          KC_F5,                                          KC_F6,          KC_F7,          KC_F8,          KC_F9,          KC_F10,         KC_F11,
         _______,        _______,        _______,        _______,        KC_PSCR,        KC_SCRL,                                        _______,        KC_LBRC,        KC_RBRC,        KC_LCBR,        KC_RCBR,        KC_F12,
-        _______,        _______,        _______,        _______,        FLY,            _______,                                        KC_LEFT,        KC_DOWN,        KC_UP,          KC_RIGHT,       _______,        _______,
-        _______,        _______,        _______,        _______,        _______,        _______,                                        KC_HOME,        KC_PGDN,        KC_PGUP,        KC_END,         KC_APP,         AM_LOCK,
+        _______,        _______,        _______,        _______,        FLY_STK,        FLY_THR,                                        KC_LEFT,        KC_DOWN,        KC_UP,          KC_RIGHT,       _______,        _______,
+        _______,        _______,        _______,        _______,        FLY_TIL,        _______,                                        KC_HOME,        KC_PGDN,        KC_PGUP,        KC_END,         KC_APP,         AM_LOCK,
                                                         KC_DEL,         KC_TAB,                                                         KC_TAB,         KC_INS
     ),
 
@@ -150,27 +154,35 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 // Flight mode — trackball as a joystick
 // ---------------------------------------------------------------------------
 //
-// Trackball motion moves a virtual stick. Axis 0 is roll and axis 1 is pitch.
-// Rolling the ball toward you pulls the stick back. The stick holds its
-// position while flying, so a climb keeps its back pressure. Leaving flight
-// mode returns the stick to center over FLY_CENTER_MS. The mouse report is
-// zeroed while flying so the cursor stays put and auto-mouse stays off.
+// F, G and V on the NAV layer pick what the trackball drives: the stick, the
+// throttle or the tiller. Pressing the active mode's key again gives the ball
+// back to the mouse. Switching between modes leaves every axis where it is,
+// so a climb keeps its back pressure while you set the throttle. Going back
+// to the mouse returns the stick and tiller to center over FLY_CENTER_MS.
+// Throttle always holds. The mouse report is zeroed in every flight mode so
+// the cursor stays put and auto-mouse stays off.
+//
+// Rolling the ball toward you pulls the stick back. Rolling it away adds
+// throttle. Left and right roll the stick and steer the tiller.
 
-_Static_assert(JOYSTICK_AXIS_COUNT == 2, "flight mode drives exactly roll and pitch");
+enum fly_axis { AX_ROLL, AX_PITCH, AX_THROTTLE, AX_TILLER, AX_COUNT };
+_Static_assert(JOYSTICK_AXIS_COUNT == AX_COUNT, "one joystick axis per flight control");
 
-static bool     fly_on = false;
-static int32_t  fly_axes[JOYSTICK_AXIS_COUNT];
+typedef enum { FLY_MOUSE, FLY_STICK, FLY_THROTTLE, FLY_TILLER } fly_mode_t;
+
+static fly_mode_t fly_mode = FLY_MOUSE;
+// Throttle starts at idle. Zero would be half throttle to the sim.
+static int32_t  fly_axes[AX_COUNT] = {[AX_THROTTLE] = -JOYSTICK_MAX_VALUE};
 static uint16_t fly_last_tick;
-// Recent motion per axis, in counts * 256. Fades with a time constant of about
-// 32 ms, a few trackball reads. Used to tell which axis you are moving.
-static uint32_t fly_motion[JOYSTICK_AXIS_COUNT];
+// Recent stick motion per axis, in counts * 256. Fades with a time constant
+// of about 32 ms, a few trackball reads. Used to tell which axis you are moving.
+static uint32_t fly_motion[2];
 
-static void fly_toggle(void) {
-    fly_on = !fly_on;
-    for (uint8_t i = 0; i < JOYSTICK_AXIS_COUNT; i++) {
-        fly_motion[i] = 0;
-    }
-    if (fly_on) {
+static void fly_select(fly_mode_t mode) {
+    fly_mode      = (fly_mode == mode) ? FLY_MOUSE : mode;
+    fly_motion[0] = 0;
+    fly_motion[1] = 0;
+    if (fly_mode != FLY_MOUSE) {
         layer_off(_UTIL);
     }
 }
@@ -181,50 +193,65 @@ static int32_t fly_clamp(int32_t v) {
     return v;
 }
 
-// Move v toward zero by step without crossing it.
-static int32_t fly_toward_center(int32_t v, int32_t step) {
-    if (v > step) return v - step;
-    if (v < -step) return v + step;
-    return 0;
+static void fly_move(enum fly_axis axis, int16_t counts) {
+    fly_axes[axis] = fly_clamp(fly_axes[axis] + (int32_t)counts * JOYSTICK_MAX_VALUE / FLY_FULL_COUNTS);
+}
+
+// Move an axis toward zero by step without crossing it.
+static void fly_center(enum fly_axis axis, int32_t step) {
+    int32_t v = fly_axes[axis];
+    fly_axes[axis] = (v > step) ? v - step : (v < -step) ? v + step : 0;
+}
+
+// Drop motion on an axis that is much smaller than the other, so a pitch
+// stroke does not leak into roll and the reverse. Diagonals pass.
+static void fly_filter_stick(int16_t *x, int16_t *y, uint16_t elapsed) {
+    for (uint16_t t = 0; t < elapsed && (fly_motion[0] || fly_motion[1]); t++) {
+        fly_motion[0] -= (fly_motion[0] + 31) >> 5;
+        fly_motion[1] -= (fly_motion[1] + 31) >> 5;
+    }
+    fly_motion[0] += (uint32_t)abs(*x) << 8;
+    fly_motion[1] += (uint32_t)abs(*y) << 8;
+
+    uint32_t major = MAX(fly_motion[0], fly_motion[1]);
+    if (fly_motion[0] * FLY_AXIS_RATIO < major) *x = 0;
+    if (fly_motion[1] * FLY_AXIS_RATIO < major) *y = 0;
 }
 
 report_mouse_t pointing_device_task_user(report_mouse_t mouse_report) {
     uint16_t elapsed = timer_elapsed(fly_last_tick);
     fly_last_tick    = timer_read();
+    int16_t x        = mouse_report.x;
+    int16_t y        = mouse_report.y;
 
-    if (!fly_on) {
+    switch (fly_mode) {
+    case FLY_MOUSE: {
         int32_t step = (int32_t)elapsed * JOYSTICK_MAX_VALUE / FLY_CENTER_MS;
-        for (uint8_t i = 0; i < JOYSTICK_AXIS_COUNT; i++) {
-            fly_axes[i] = fly_toward_center(fly_axes[i], step);
-            joystick_set_axis(i, fly_axes[i]);
-        }
-        return mouse_report;
+        fly_center(AX_ROLL, step);
+        fly_center(AX_PITCH, step);
+        fly_center(AX_TILLER, step);
+        break;
+    }
+    case FLY_STICK:
+        fly_filter_stick(&x, &y, elapsed);
+        fly_move(AX_ROLL, x);
+        fly_move(AX_PITCH, y);
+        break;
+    case FLY_THROTTLE:
+        fly_move(AX_THROTTLE, -y);
+        break;
+    case FLY_TILLER:
+        fly_move(AX_TILLER, x);
+        break;
     }
 
-    for (uint16_t t = 0; t < elapsed && (fly_motion[0] || fly_motion[1]); t++) {
-        for (uint8_t i = 0; i < JOYSTICK_AXIS_COUNT; i++) {
-            fly_motion[i] -= (fly_motion[i] + 31) >> 5;
-        }
-    }
-
-    int16_t deltas[JOYSTICK_AXIS_COUNT] = {mouse_report.x, mouse_report.y};
-    for (uint8_t i = 0; i < JOYSTICK_AXIS_COUNT; i++) {
-        fly_motion[i] += (uint32_t)abs(deltas[i]) << 8;
-    }
-
-    // Drop motion on an axis that is much smaller than the other, so a pitch
-    // stroke does not leak into roll and the reverse. Diagonals pass.
-    uint32_t major = MAX(fly_motion[0], fly_motion[1]);
-    for (uint8_t i = 0; i < JOYSTICK_AXIS_COUNT; i++) {
-        if (fly_motion[i] * FLY_AXIS_RATIO < major) {
-            deltas[i] = 0;
-        }
-        fly_axes[i] = fly_clamp(fly_axes[i] + (int32_t)deltas[i] * JOYSTICK_MAX_VALUE / FLY_FULL_COUNTS);
+    for (uint8_t i = 0; i < AX_COUNT; i++) {
         joystick_set_axis(i, fly_axes[i]);
     }
-
-    mouse_report.x = 0;
-    mouse_report.y = 0;
+    if (fly_mode != FLY_MOUSE) {
+        mouse_report.x = 0;
+        mouse_report.y = 0;
+    }
     return mouse_report;
 }
 
@@ -258,9 +285,11 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
         }
         return false;
 
-    case FLY:
+    case FLY_STK:
+    case FLY_THR:
+    case FLY_TIL:
         if (record->event.pressed) {
-            fly_toggle();
+            fly_select(FLY_STICK + (keycode - FLY_STK));
         }
         return false;
 
@@ -415,8 +444,10 @@ bool rgb_matrix_indicators_advanced_user(uint8_t led_min, uint8_t led_max) {
         // Auto-mouse lockout toggle (bottom-right, 49) — green when unlocked
         // (the global override below paints it red when locked)
         set_led(49, led_min, led_max, CLR_GREEN);
-        // Flight mode toggle at the F position (16) — blue
+        // Flight modes: stick F (16), throttle G (17), tiller V (22) — blue
         set_led(16, led_min, led_max, CLR_BLUE);
+        set_led(17, led_min, led_max, CLR_BLUE);
+        set_led(22, led_min, led_max, CLR_BLUE);
         break;
 
     case _EVE:
@@ -487,9 +518,10 @@ bool rgb_matrix_indicators_advanced_user(uint8_t led_min, uint8_t led_max) {
         set_led(49, led_min, led_max, CLR_RED);
     }
 
-    // Flight mode indicator: F key (16) green on every layer while flying.
-    if (fly_on) {
-        set_led(16, led_min, led_max, CLR_GREEN);
+    // Flight mode indicator: the active mode's key green on every layer.
+    static const uint8_t fly_mode_led[] = {[FLY_STICK] = 16, [FLY_THROTTLE] = 17, [FLY_TILLER] = 22};
+    if (fly_mode != FLY_MOUSE) {
+        set_led(fly_mode_led[fly_mode], led_min, led_max, CLR_GREEN);
     }
 
     // Reactive flash: white flash on recently pressed keys, fading out
@@ -528,6 +560,11 @@ void housekeeping_task_user(void) {
     STATUS_LED_1(set_scrolling);
     STATUS_LED_2(is_caps_word_on());
     STATUS_LED_3(leader_sequence_active());
+}
+
+void keyboard_post_init_user(void) {
+    // Publish idle throttle at power-up, even if the trackball is missing.
+    joystick_set_axis(AX_THROTTLE, fly_axes[AX_THROTTLE]);
 }
 
 void pointing_device_init_user(void) {
