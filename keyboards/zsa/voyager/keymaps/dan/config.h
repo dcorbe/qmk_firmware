@@ -45,3 +45,4 @@
 #define JOYSTICK_AXIS_RESOLUTION 16
 #define FLY_FULL_COUNTS 300      // trackball counts from center to full deflection
 #define FLY_CENTER_MS 3000       // after leaving flight mode, time from full deflection to center
+#define FLY_AXIS_RATIO 3         // ignore an axis moving less than 1/N as much as the other

@@ -161,9 +161,15 @@ _Static_assert(JOYSTICK_AXIS_COUNT == 2, "flight mode drives exactly roll and pi
 static bool     fly_on = false;
 static int32_t  fly_axes[JOYSTICK_AXIS_COUNT];
 static uint16_t fly_last_tick;
+// Recent motion per axis, in counts * 256. Fades with a time constant of about
+// 32 ms, a few trackball reads. Used to tell which axis you are moving.
+static uint32_t fly_motion[JOYSTICK_AXIS_COUNT];
 
 static void fly_toggle(void) {
     fly_on = !fly_on;
+    for (uint8_t i = 0; i < JOYSTICK_AXIS_COUNT; i++) {
+        fly_motion[i] = 0;
+    }
     if (fly_on) {
         layer_off(_UTIL);
     }
@@ -195,8 +201,24 @@ report_mouse_t pointing_device_task_user(report_mouse_t mouse_report) {
         return mouse_report;
     }
 
+    for (uint16_t t = 0; t < elapsed && (fly_motion[0] || fly_motion[1]); t++) {
+        for (uint8_t i = 0; i < JOYSTICK_AXIS_COUNT; i++) {
+            fly_motion[i] -= (fly_motion[i] + 31) >> 5;
+        }
+    }
+
     int16_t deltas[JOYSTICK_AXIS_COUNT] = {mouse_report.x, mouse_report.y};
     for (uint8_t i = 0; i < JOYSTICK_AXIS_COUNT; i++) {
+        fly_motion[i] += (uint32_t)abs(deltas[i]) << 8;
+    }
+
+    // Drop motion on an axis that is much smaller than the other, so a pitch
+    // stroke does not leak into roll and the reverse. Diagonals pass.
+    uint32_t major = MAX(fly_motion[0], fly_motion[1]);
+    for (uint8_t i = 0; i < JOYSTICK_AXIS_COUNT; i++) {
+        if (fly_motion[i] * FLY_AXIS_RATIO < major) {
+            deltas[i] = 0;
+        }
         fly_axes[i] = fly_clamp(fly_axes[i] + (int32_t)deltas[i] * JOYSTICK_MAX_VALUE / FLY_FULL_COUNTS);
         joystick_set_axis(i, fly_axes[i]);
     }
