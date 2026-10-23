@@ -39,10 +39,10 @@
 #define NAVIGATOR_SCROLL_DIVIDER 50
 #define NAVIGATOR_SCROLL_INVERT_Y
 
-// Flight modes: trackball as stick, throttle and tiller
-#define JOYSTICK_AXIS_COUNT 4
+// Flight modes: trackball as stick, throttle, tiller and trim
+#define JOYSTICK_AXIS_COUNT 5
 #define JOYSTICK_BUTTON_COUNT 0
 #define JOYSTICK_AXIS_RESOLUTION 16
 #define FLY_FULL_COUNTS 300      // trackball counts from center to full deflection, half the throttle range
-#define FLY_CENTER_MS 150      // back on the mouse, time for stick and tiller to center from full deflection
+#define FLY_CENTER_MS 150        // back on the mouse, time for stick and tiller to center from full deflection
 #define FLY_AXIS_RATIO 5         // ignore an axis moving less than 1/N as much as the other

@@ -27,6 +27,7 @@ enum custom_keycodes {
     FLY_STK,  // stick: roll and pitch
     FLY_THR,  // throttle
     FLY_TIL,  // nose wheel tiller
+    FLY_TRM,  // elevator trim
 };
 
 enum td_keycodes {
@@ -125,7 +126,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         KC_GRV,         KC_F1,          KC_F2,          KC_F3,          KC_F4,          KC_F5,                                          KC_F6,          KC_F7,          KC_F8,          KC_F9,          KC_F10,         KC_F11,
         _______,        _______,        _______,        _______,        KC_PSCR,        KC_SCRL,                                        _______,        KC_LBRC,        KC_RBRC,        KC_LCBR,        KC_RCBR,        KC_F12,
         _______,        _______,        _______,        _______,        FLY_STK,        FLY_THR,                                        KC_LEFT,        KC_DOWN,        KC_UP,          KC_RIGHT,       _______,        _______,
-        _______,        _______,        _______,        _______,        FLY_TIL,        _______,                                        KC_HOME,        KC_PGDN,        KC_PGUP,        KC_END,         KC_APP,         AM_LOCK,
+        _______,        _______,        _______,        _______,        FLY_TIL,        FLY_TRM,                                        KC_HOME,        KC_PGDN,        KC_PGUP,        KC_END,         KC_APP,         AM_LOCK,
                                                         KC_DEL,         KC_TAB,                                                         KC_TAB,         KC_INS
     ),
 
@@ -154,21 +155,22 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 // Flight mode — trackball as a joystick
 // ---------------------------------------------------------------------------
 //
-// F, G and V on the NAV layer pick what the trackball drives: the stick, the
-// throttle or the tiller. Pressing the active mode's key again gives the ball
+// F, G, V and B on the NAV layer pick what the trackball drives: the stick,
+// the throttle, the tiller or the elevator trim. Pressing the active mode's key again gives the ball
 // back to the mouse. Switching between modes leaves every axis where it is,
 // so a climb keeps its back pressure while you set the throttle. Going back
 // to the mouse returns the stick and tiller to center over FLY_CENTER_MS.
-// Throttle always holds. The mouse report is zeroed in every flight mode so
+// Throttle and trim always hold. The mouse report is zeroed in every flight mode so
 // the cursor stays put and auto-mouse stays off.
 //
 // Rolling the ball toward you pulls the stick back. Rolling it away adds
-// throttle. Left and right roll the stick and steer the tiller.
+// throttle. Rolling it toward you trims nose up. Left and right roll the
+// stick and steer the tiller.
 
-enum fly_axis { AX_ROLL, AX_PITCH, AX_THROTTLE, AX_TILLER, AX_COUNT };
+enum fly_axis { AX_ROLL, AX_PITCH, AX_THROTTLE, AX_TILLER, AX_TRIM, AX_COUNT };
 _Static_assert(JOYSTICK_AXIS_COUNT == AX_COUNT, "one joystick axis per flight control");
 
-typedef enum { FLY_MOUSE, FLY_STICK, FLY_THROTTLE, FLY_TILLER } fly_mode_t;
+typedef enum { FLY_MOUSE, FLY_STICK, FLY_THROTTLE, FLY_TILLER, FLY_TRIM } fly_mode_t;
 
 static fly_mode_t fly_mode = FLY_MOUSE;
 // Throttle starts at idle. Zero would be half throttle to the sim.
@@ -243,6 +245,9 @@ report_mouse_t pointing_device_task_user(report_mouse_t mouse_report) {
     case FLY_TILLER:
         fly_move(AX_TILLER, x);
         break;
+    case FLY_TRIM:
+        fly_move(AX_TRIM, y);
+        break;
     }
 
     for (uint8_t i = 0; i < AX_COUNT; i++) {
@@ -288,6 +293,7 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
     case FLY_STK:
     case FLY_THR:
     case FLY_TIL:
+    case FLY_TRM:
         if (record->event.pressed) {
             fly_select(FLY_STICK + (keycode - FLY_STK));
         }
@@ -519,7 +525,7 @@ bool rgb_matrix_indicators_advanced_user(uint8_t led_min, uint8_t led_max) {
     }
 
     // Flight mode indicator: the active mode's key green on every layer.
-    static const uint8_t fly_mode_led[] = {[FLY_STICK] = 16, [FLY_THROTTLE] = 17, [FLY_TILLER] = 22};
+    static const uint8_t fly_mode_led[] = {[FLY_STICK] = 16, [FLY_THROTTLE] = 17, [FLY_TILLER] = 22, [FLY_TRIM] = 23};
     if (fly_mode != FLY_MOUSE) {
         set_led(fly_mode_led[fly_mode], led_min, led_max, CLR_GREEN);
     }
