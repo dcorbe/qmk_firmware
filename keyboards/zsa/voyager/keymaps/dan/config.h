@@ -15,7 +15,6 @@
 #undef ONESHOT_TIMEOUT
 #define ONESHOT_TIMEOUT 4000
 #define USB_SUSPEND_WAKEUP_DELAY 0
-#define LAYER_STATE_8BIT
 
 // Take control of status LEDs from voyager.c
 #define VOYAGER_USER_LEDS

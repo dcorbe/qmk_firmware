@@ -13,7 +13,16 @@ enum layers {
     _NAV,
     _UTIL,
     _EVE,
+    _GTA,
 };
+
+// Game layers in picker order: double-tap the bottom-right key, then press 1
+// for the first entry, 2 for the second and so on. 0 leaves every game layer.
+static const uint8_t game_layers[] = {_EVE, _GTA};
+#define GAME_PICK_TIMEOUT 2000
+
+static bool     game_picking;
+static uint16_t game_pick_timer;
 
 // Workspace switching — macOS: Ctrl+Arrow, Linux: GUI+HJKL
 enum custom_keycodes {
@@ -37,7 +46,27 @@ enum td_keycodes {
     TD_OH_LOW,   // tap: Ctrl+1 (overheat low rack),  hold: CTRL
 };
 
-// Single tap: toggle mouse layer (_UTIL), double tap: toggle EVE layer (_EVE)
+static void game_layers_off(void) {
+    for (uint8_t i = 0; i < ARRAY_SIZE(game_layers); i++) {
+        layer_off(game_layers[i]);
+    }
+}
+
+// The next key press after the double tap picks the game. It is read from the
+// base layer so the number row works whatever layer is active. The press is
+// swallowed, whichever key it is.
+static void game_pick(keyrecord_t *record) {
+    game_picking = false;
+    uint16_t keycode = keymap_key_to_keycode(_BASE, record->event.key);
+    if (keycode == KC_0) {
+        game_layers_off();
+    } else if (keycode >= KC_1 && keycode <= KC_9 && keycode - KC_1 < ARRAY_SIZE(game_layers)) {
+        game_layers_off();
+        layer_on(game_layers[keycode - KC_1]);
+    }
+}
+
+// Single tap: toggle mouse layer (_UTIL), double tap: pick a game layer
 // When exiting mouse mode, auto_mouse_reset_trigger() must be used instead of
 // layer_invert() so the trackball cooldown fires and the layer doesn't
 // immediately re-engage. layer_state_set_user() clears scroll state on deactivation.
@@ -49,7 +78,8 @@ static void td_layer_toggle_finished(tap_dance_state_t *state, void *user_data) 
             layer_on(_UTIL);
         }
     } else if (state->count == 2) {
-        layer_invert(_EVE);
+        game_picking    = true;
+        game_pick_timer = timer_read();
     }
 }
 
@@ -148,6 +178,17 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         TD(TD_OH_MID),  LALT(KC_F1),    LALT(KC_F2),    LALT(KC_F3),    LALT(KC_F4),    LALT(KC_F5),                                    WS_LEFT,        WS_DOWN,        WS_UP,          WS_RIGHT,       _______,        _______,
         TD(TD_OH_LOW),  LGUI(KC_F1),    LGUI(KC_F2),    LGUI(KC_F3),    LGUI(KC_F4),    LGUI(KC_F5),                                    LCTL(LALT(KC_SPC)), KC_M,      LSFT(KC_M),     _______,        _______,        TD(TD_LAYER_TOGGLE),
                                                         _______,        _______,                                                        _______,        _______
+    ),
+
+    // GTA: Tab in place of GUI, and plain thumb keys. A mod-tap sends its tap
+    // as a press and release about 1 ms apart, which games that read key state
+    // once per frame miss.
+    [_GTA] = LAYOUT(
+        _______,        _______,        _______,        _______,        _______,        _______,                                        _______,        _______,        _______,        _______,        _______,        _______,
+        _______,        _______,        _______,        _______,        _______,        _______,                                        _______,        _______,        _______,        _______,        _______,        _______,
+        KC_TAB,         _______,        _______,        _______,        _______,        _______,                                        _______,        _______,        _______,        _______,        _______,        _______,
+        _______,        _______,        _______,        _______,        _______,        _______,                                        _______,        _______,        _______,        _______,        _______,        _______,
+                                                        KC_BSPC,        KC_LSFT,                                                        KC_ENTER,       KC_SPACE
     ),
 };
 
@@ -261,6 +302,11 @@ report_mouse_t pointing_device_task_user(report_mouse_t mouse_report) {
 }
 
 bool process_record_user(uint16_t keycode, keyrecord_t *record) {
+    if (game_picking && record->event.pressed) {
+        game_pick(record);
+        return false;
+    }
+
     switch (keycode) {
     case WS_LEFT:
     case WS_DOWN:
@@ -496,6 +542,22 @@ bool rgb_matrix_indicators_advanced_user(uint8_t led_min, uint8_t led_max) {
         set_led(49, led_min, led_max, CLR_WHITE);
         break;
 
+    case _GTA:
+        set_all(led_min, led_max, CLR_TEAL);
+        // WASD: W (8), A (13), S (14), D (15) — green
+        set_led(8, led_min, led_max, CLR_GREEN);
+        set_range(13, 16, led_min, led_max, CLR_GREEN);
+        // Tab in place of GUI (12) — yellow
+        set_led(12, led_min, led_max, CLR_YELLOW);
+        // Plain thumb keys (24, 25, 50, 51) — orange
+        set_led(24, led_min, led_max, CLR_ORANGE);
+        set_led(25, led_min, led_max, CLR_ORANGE);
+        set_led(50, led_min, led_max, CLR_ORANGE);
+        set_led(51, led_min, led_max, CLR_ORANGE);
+        // Toggle key (bottom-right, index 49) — white
+        set_led(49, led_min, led_max, CLR_WHITE);
+        break;
+
     case _UTIL:
         if (set_scrolling) {
             // Scroll mode active — blue pulse
@@ -530,6 +592,16 @@ bool rgb_matrix_indicators_advanced_user(uint8_t led_min, uint8_t led_max) {
         set_led(fly_mode_led[fly_mode], led_min, led_max, CLR_GREEN);
     }
 
+    // Game picker: every key dark except the choices. Game numbers white, 0 teal.
+    // Number keys 1-5 are LEDs 1-5, 6-9 are LEDs 26-29 and 0 is LED 30.
+    if (game_picking) {
+        set_all(led_min, led_max, CLR_OFF);
+        for (uint8_t n = 1; n <= ARRAY_SIZE(game_layers); n++) {
+            set_led(n <= 5 ? n : n + 20, led_min, led_max, CLR_WHITE);
+        }
+        set_led(30, led_min, led_max, CLR_TEAL);
+    }
+
     // Reactive flash: white flash on recently pressed keys, fading out
     for (uint8_t j = 0; j < g_last_hit_tracker.count; j++) {
         uint8_t idx = g_last_hit_tracker.index[j];
@@ -562,6 +634,9 @@ layer_state_t layer_state_set_user(layer_state_t state) {
 }
 
 void housekeeping_task_user(void) {
+    if (game_picking && timer_elapsed(game_pick_timer) > GAME_PICK_TIMEOUT) {
+        game_picking = false;
+    }
     // These change outside of layer_state_set, so poll them
     STATUS_LED_1(set_scrolling);
     STATUS_LED_2(is_caps_word_on());
