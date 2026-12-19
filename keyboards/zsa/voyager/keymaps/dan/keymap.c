@@ -180,15 +180,14 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
                                                         _______,        _______,                                                        _______,        _______
     ),
 
-    // GTA: Tab in place of GUI, and plain thumb keys. A mod-tap sends its tap
-    // as a press and release about 1 ms apart, which games that read key state
-    // once per frame miss.
+    // GTA: Tab in place of GUI. Plain Shift, Enter and Space on the thumbs, so
+    // they can be held. Backspace keeps Alt on hold.
     [_GTA] = LAYOUT(
         _______,        _______,        _______,        _______,        _______,        _______,                                        _______,        _______,        _______,        _______,        _______,        _______,
         _______,        _______,        _______,        _______,        _______,        _______,                                        _______,        _______,        _______,        _______,        _______,        _______,
         KC_TAB,         _______,        _______,        _______,        _______,        _______,                                        _______,        _______,        _______,        _______,        _______,        _______,
         _______,        _______,        _______,        _______,        _______,        _______,                                        _______,        _______,        _______,        _______,        _______,        _______,
-                                                        KC_BSPC,        KC_LSFT,                                                        KC_ENTER,       KC_SPACE
+                                                        _______,        KC_LSFT,                                                        KC_ENTER,       KC_SPACE
     ),
 };
 
@@ -301,6 +300,57 @@ report_mouse_t pointing_device_task_user(report_mouse_t mouse_report) {
     return mouse_report;
 }
 
+// A mod-tap sends its tap key on release, and QMK releases it again about
+// 1 ms later. Games that read key state once per frame miss that. So the tap
+// key stays down for MOD_TAP_HOLD_MS after release, without blocking the
+// keyboard. 50 ms covers a game running at 20 fps or faster.
+#define MOD_TAP_HOLD_MS 50
+
+typedef struct {
+    uint8_t        keycode;  // KC_NO when the slot is free
+    deferred_token token;
+} held_tap_t;
+
+// One slot per mod-tap key in the keymap is enough.
+static held_tap_t held_taps[4];
+
+static uint32_t held_tap_release(uint32_t trigger_time, void *cb_arg) {
+    held_tap_t *tap = cb_arg;
+    unregister_code(tap->keycode);
+    tap->keycode = KC_NO;
+    return 0;
+}
+
+static held_tap_t *held_tap_find(uint8_t keycode) {
+    for (uint8_t i = 0; i < ARRAY_SIZE(held_taps); i++) {
+        if (held_taps[i].keycode == keycode) return &held_taps[i];
+    }
+    return NULL;
+}
+
+// Returns false when the release was taken over and must not reach QMK.
+static bool process_mod_tap(uint16_t keycode, keyrecord_t *record) {
+    if (record->tap.count == 0) return true;
+    uint8_t     tap_keycode = QK_MOD_TAP_GET_TAP_KEYCODE(keycode);
+    held_tap_t *held        = held_tap_find(tap_keycode);
+    if (record->event.pressed) {
+        // Tapped again before the hold ran out. Release first, so the host
+        // sees a second press.
+        if (held) {
+            cancel_deferred_exec(held->token);
+            held_tap_release(0, held);
+        }
+        return true;
+    }
+    if (held) return true;
+    held = held_tap_find(KC_NO);
+    if (!held) return true;
+    held->token = defer_exec(MOD_TAP_HOLD_MS, held_tap_release, held);
+    if (held->token == INVALID_DEFERRED_TOKEN) return true;
+    held->keycode = tap_keycode;
+    return false;
+}
+
 bool process_record_user(uint16_t keycode, keyrecord_t *record) {
     if (game_picking && record->event.pressed) {
         game_pick(record);
@@ -308,6 +358,9 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
     }
 
     switch (keycode) {
+    case QK_MOD_TAP ... QK_MOD_TAP_MAX:
+        return process_mod_tap(keycode, record);
+
     case WS_LEFT:
     case WS_DOWN:
     case WS_UP:
@@ -549,8 +602,7 @@ bool rgb_matrix_indicators_advanced_user(uint8_t led_min, uint8_t led_max) {
         set_range(13, 16, led_min, led_max, CLR_GREEN);
         // Tab in place of GUI (12) — yellow
         set_led(12, led_min, led_max, CLR_YELLOW);
-        // Plain thumb keys (24, 25, 50, 51) — orange
-        set_led(24, led_min, led_max, CLR_ORANGE);
+        // Plain thumb keys (25, 50, 51) — orange
         set_led(25, led_min, led_max, CLR_ORANGE);
         set_led(50, led_min, led_max, CLR_ORANGE);
         set_led(51, led_min, led_max, CLR_ORANGE);
